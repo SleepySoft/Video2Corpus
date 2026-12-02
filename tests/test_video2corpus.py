@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 from threading import Event, Thread
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import wave
 
 from video2corpus import bundled
@@ -73,8 +73,44 @@ class PreviewSelectionTests(unittest.TestCase):
         self.assertFalse(b_row.child(0).isDisabled())
         self.assertEqual(dialog.selected_entries(), [first, b2, c, last])
 
+    def test_desktop_retry_overrides_saved_ollama_with_blank_setting(self):
+        from types import SimpleNamespace
+
+        from video2corpus.desktop_window import Window
+
+        window = SimpleNamespace(
+            table=SimpleNamespace(currentRow=lambda: 0),
+            items=[SimpleNamespace(result=SimpleNamespace(run_id="previous-run"))],
+            defaults=lambda: SimpleNamespace(ollama_model=None),
+            root=Path("."),
+        )
+        worker = SimpleNamespace(cancel=Event(), notice=Mock(), completed=Mock())
+        window.begin = lambda work, _rows: work(worker)
+        with patch("video2corpus.desktop_window.run") as retry:
+            Window.retry_translation(window)
+        self.assertEqual(retry.call_args.kwargs["ollama_override"], "")
+
 
 class SubtitleTests(unittest.TestCase):
+    def test_source_can_still_merge_when_one_translation_spans_two_cues(self):
+        source = [Cue("1", 0, 1000, "One"), Cue("2", 1200, 2000, "sentence")]
+        target = [Cue("1", 0, 2000, "One translation")]
+        units = segments(source, "track", "en", target_cues=target)
+        self.assertEqual(len(units), 1)
+        self.assertEqual(units[0]["source_text"], "One sentence")
+        self.assertEqual(align(units, target)[0]["text"], "One translation")
+        self.assertEqual(units, segments(source, "track", "en"))
+
+    def test_vtt_strips_markup_without_stripping_encoded_literal_text(self):
+        text = ("WEBVTT\n\n00:00.000 --> 00:01.000\n"
+                "<v Alice><i>Tom &amp; Jerry</i> <00:00.500><c.yellow>&lt;b&gt;</c>\n\n"
+                "00:01.200 --> 00:02.000\n<v Bob>Next\n\n"
+                "00:02.000 --> 00:03.000\n<i></i>\n")
+        cues, warnings = parse(text, vtt=True)
+        self.assertEqual([cue.text for cue in cues], ["Tom & Jerry <b>", "Next"])
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(len(segments(cues, "track", "en")), 2)
+
     def test_rounding_does_not_export_zero_duration_asr_cue(self):
         mapped, warnings = on_audio_axis([Cue("1", 250, 250, "unplayable")], 0, 1000)
         self.assertEqual(mapped, [])
@@ -209,6 +245,18 @@ class MediaTests(unittest.TestCase):
 
     def process(self, options=None, **kwargs):
         return run(options, self.state, Event(), lambda _: None, **kwargs)
+
+    def test_source_merge_preserves_distinct_aligned_translations(self):
+        self.source.write_text("1\n00:00:00,250 --> 00:00:01,000\nHello\n\n"
+                               "2\n00:00:01,200 --> 00:00:02,000\nGoodbye\n", encoding="utf-8")
+        self.target.write_text("WEBVTT\n\n00:00.250 --> 00:01.000\nFirst\n\n"
+                               "00:01.200 --> 00:02.000\nSecond\n", encoding="utf-8")
+        options = Options(self.audio, self.output, self.source, self.target, ffmpeg_bin=BIN)
+        result = self.process(options)
+        corpus = json.loads((result.directory / "corpus.json").read_bytes())
+        self.assertEqual([(unit["translation"]["source"], unit["translation"]["text"])
+                          for unit in corpus["segments"] if unit["translation"]["status"] == "available"],
+                         [("subtitle", "First"), ("subtitle", "Second")])
 
     def test_bilingual_package_and_checkpoint_recovery(self):
         options = Options(self.audio, self.output, self.source, self.target,

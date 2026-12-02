@@ -225,7 +225,6 @@ def execute(options: Options, workspace: Workspace, run_id: str, progress: Calla
         warnings.extend(asr_warnings)
     if not cues:
         raise StudyError("There is no usable source text in the media")
-    units = subtitles.segments(cues, evidence["id"], source_language)
     progress("Aligning and translating subtitles")
     measure(report, "align")
     target_cues, target_evidence = [], None
@@ -233,6 +232,7 @@ def execute(options: Options, workspace: Workspace, run_id: str, progress: Calla
         target_cues, target_evidence, target_warnings = read_track(workspace, options.target_subtitle,
                                                                 "target", media)
         warnings.extend(target_warnings)
+    units = subtitles.segments(cues, evidence["id"], source_language, target_cues=target_cues)
     translated = subtitles.align(units, target_cues)
     embedded_mt = bundled.model(bundled.MT)
     if options.ollama_model:

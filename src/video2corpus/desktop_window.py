@@ -497,7 +497,8 @@ class Window(QMainWindow):
         result = self.items[row].result if row >= 0 else None
         if result is None:
             return
-        model = self.defaults().ollama_model
+        # A blank desktop setting clears the saved model; None would retain it.
+        model = self.defaults().ollama_model or ""
 
         def work(worker: Worker) -> None:
             worker.notice.emit(row, "进行中", "准备补译")

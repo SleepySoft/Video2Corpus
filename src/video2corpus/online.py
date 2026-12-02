@@ -285,7 +285,8 @@ def subtitle_file(downloader, info: dict, language: str, path: Path) -> bool:
             else:
                 from .subtitles import parse
                 cues, _ = parse(text, vtt=item["ext"] == "vtt")
-                rows = [(cue.start_ms, cue.end_ms, unescape(cue.text)) for cue in cues]
+                rows = [(cue.start_ms, cue.end_ms, cue.text if item["ext"] == "vtt" else unescape(cue.text))
+                        for cue in cues]
         except (YoutubeDLError, ValueError, TypeError, KeyError, OSError):
             continue
         if rows:

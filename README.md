@@ -14,6 +14,8 @@ py -3.11 -m venv .venv
 
 使用 UTF-8 的 SRT 或 WebVTT。若已有中文字幕，添加 `--target-subtitle .\lesson.zh.srt`；目标语默认为 `zh-Hans`。旁挂字幕需要与本地媒体版本一致，且由使用者明确选择轨道。源字幕未指定语言时记为未知，不从文件名猜测。
 
+WebVTT 样式标签不会进入学习正文；已有可靠的一对一译文对齐时，保留对应的原文字幕边界，不因合句而丢失译文。
+
 结果目录包含 `study.html`、`audio.mp3`、`source.srt`、`corpus.json` 和 `manifest.json`；有可用译文时另有目标语 SRT。移动时请移动整个结果目录，不要只复制网页。网页不需要启动应用或服务器。
 
 ## 转写、补译和恢复
@@ -51,7 +53,7 @@ Git 只保存源码和构建配方，不保存权重、缓存或二进制发布�
 **进阶配置（可选）：**
 
 - **提高转写准确度：** 下载 CTranslate2 格式的 `faster-whisper-base` 或 `faster-whisper-small`。在「本地语音识别模型」选择含 `model.bin` 和 `tokenizer.json` 的完整目录；大模型通常耗时更长。当前转写仍用 CPU，未提供 GPU 开关。清空设置可切回 Tiny。
-- **换用更强的翻译模型：** 安装并启动 Ollama，例如运行 `ollama pull qwen2.5:3b`，然后在「本地 Ollama 模型名」填 `ollama list` 中的模型名。若需 GPU，按 Ollama 的硬件支持配置；可用 `ollama ps` 查看模型实际用到的设备。平台或手工译文优先；Ollama 未补齐的条目仍用基础模型。已有学习包可选中「重试补译」，无需改动原文和音频。
+- **换用更强的翻译模型：** 安装并启动 Ollama，例如运行 `ollama pull qwen2.5:3b`，然后在「本地 Ollama 模型名」填 `ollama list` 中的模型名。若需 GPU，按 Ollama 的硬件支持配置；可用 `ollama ps` 查看模型实际用到的设备。平台或手工译文优先；Ollama 未补齐的条目仍用基础模型。已有学习包可选中「重试补译」；清空 Ollama 设置后重试不会沿用旧模型，有内置翻译模型时会用它补译。
 
 桌面使用方式：
 

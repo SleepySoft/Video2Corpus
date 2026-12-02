@@ -1,6 +1,7 @@
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
+from html import unescape
 
 TIMING = re.compile(
     r"(?P<start>(?:[0-9]{2,6}:)?[0-9]{2}:[0-9]{2}[,.][0-9]{3})"
@@ -9,6 +10,13 @@ TIMING = re.compile(
 )
 TERMINAL = re.compile(r"""[.!?。！？…]['"”’」』）)]*$""")
 DIALOGUE = re.compile(r"^(?:[-–—]\s+|<v(?:\s|>))", re.IGNORECASE)
+VTT_VOICE = re.compile(r"<v(?:\.[^\s.<>]+)*(?:[ \t][^<>]*)?>")
+VTT_MARKUP = re.compile(
+    r"</(?:c|i|b|u|ruby|rt|v|lang)>"
+    r"|<(?:c|i|b|u|ruby|rt)(?:\.[^\s.<>]+)*>"
+    r"|<(?:v|lang)(?:\.[^\s.<>]+)*(?:[ \t][^<>]*)?>"
+    r"|<(?:[0-9]{2,6}:)?[0-9]{2}:[0-9]{2}\.[0-9]{3}>"
+)
 
 
 @dataclass(frozen=True)
@@ -17,6 +25,7 @@ class Cue:
     start_ms: int
     end_ms: int
     text: str
+    has_voice: bool = False
 
 
 def milliseconds(value: str) -> int:
@@ -55,8 +64,11 @@ def parse(text: str, *, vtt: bool) -> tuple[list[Cue], list[str]]:
                 ignored += 1
                 continue
             payload = " ".join(line.strip() for line in lines[timing_index + 1:] if line.strip())
+            has_voice = vtt and VTT_VOICE.search(payload) is not None
+            if vtt:
+                payload = unescape(VTT_MARKUP.sub("", payload)).strip()
             if end > start and payload:
-                cues.append(Cue(str(index), start, end, payload))
+                cues.append(Cue(str(index), start, end, payload, has_voice))
                 continue
         ignored += 1
     return cues, [f"{ignored} malformed or empty subtitle blocks ignored"] if ignored else []
@@ -77,7 +89,7 @@ def on_audio_axis(cues: list[Cue], offset: int, duration: int) -> tuple[list[Cue
             continue
         if start < 0 or end > duration:
             clipped += 1
-        mapped.append(Cue(cue.id, max(0, start), min(duration, end), cue.text))
+        mapped.append(replace(cue, start_ms=max(0, start), end_ms=min(duration, end)))
     warnings = []
     if invalid:
         warnings.append(f"{invalid} subtitle cues have no positive duration")
@@ -88,14 +100,20 @@ def on_audio_axis(cues: list[Cue], offset: int, duration: int) -> tuple[list[Cue
     return sorted(mapped, key=lambda cue: (cue.start_ms, cue.end_ms)), warnings
 
 
-def segments(cues: list[Cue], evidence: str, language: str) -> list[dict]:
+def segments(cues: list[Cue], evidence: str, language: str, *, target_cues: list[Cue] | None = None) -> list[dict]:
+    protected: set[int] = set()
+    if target_cues:
+        aligned = align([{"start_ms": cue.start_ms, "end_ms": cue.end_ms} for cue in cues], target_cues)
+        protected = {i for i, match in enumerate(aligned) if match["status"] == "available"}
     groups: list[list[Cue]] = []
-    for cue in cues:
+    for i, cue in enumerate(cues):
         if groups:
             previous = groups[-1][-1]
             first = groups[-1][0]
             gap = cue.start_ms - previous.end_ms
             if (0 <= gap <= 500 and cue.end_ms - first.start_ms <= 12_000
+                    and i not in protected and i - 1 not in protected
+                    and not previous.has_voice and not cue.has_voice
                     and not TERMINAL.search(previous.text)
                     and not DIALOGUE.match(previous.text) and not DIALOGUE.match(cue.text)):
                 groups[-1].append(cue)
