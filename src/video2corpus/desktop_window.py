@@ -4,12 +4,12 @@ from pathlib import Path
 import sys
 from threading import Event
 
-from PySide6.QtCore import QSettings, Qt, QThread, QUrl, Signal
+from PySide6.QtCore import QModelIndex, QSettings, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QColor, QCloseEvent, QDesktopServices, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QHeaderView,
     QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QStyledItemDelegate, QStyleOptionViewItem, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .link_preview import PreviewDialog
@@ -111,6 +111,12 @@ class Worker(QThread):
             self.log.emit(str(error))
 
 
+class ProgressCellDelegate(QStyledItemDelegate):
+    def updateEditorGeometry(self, editor: QWidget, option: QStyleOptionViewItem, index: QModelIndex) -> None:
+        # Use the whole cell rather than the style's asymmetrically inset text area.
+        editor.setGeometry(option.rect)
+
+
 class Window(QMainWindow):
     def __init__(self, root: Path | None = None):
         super().__init__()
@@ -167,6 +173,7 @@ class Window(QMainWindow):
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setShowGrid(False)
+        self.table.setItemDelegateForColumn(4, ProgressCellDelegate(self.table))
         self.table.verticalHeader().setDefaultSectionSize(35)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
@@ -372,11 +379,17 @@ class Window(QMainWindow):
             title.setToolTip(entry.locator)
             self.table.setItem(row, 1, title)
             bar = QProgressBar()
-            bar.setStyleSheet("QProgressBar { max-height: 18px; color: #172941; text-align: center; }"
+            bar.setStyleSheet("QProgressBar { max-height: 18px; color: #172941; }"
                               "QProgressBar::chunk { background: #89abff; }")
+            bar.setFixedHeight(18)
+            bar.setAlignment(Qt.AlignmentFlag.AlignCenter)
             bar.setRange(0, 100)
             bar.setValue(0)
-            self.table.setCellWidget(row, 4, bar)
+            cell = QWidget()
+            layout = QHBoxLayout(cell)
+            layout.setContentsMargins(6, 0, 6, 0)
+            layout.addWidget(bar, 1, Qt.AlignmentFlag.AlignVCenter)
+            self.table.setCellWidget(row, 4, cell)
             directory = QPushButton("打开目录")
             directory.setToolTip("打开此任务的音频、字幕、语料和网页所在目录")
             directory.setEnabled(False)
@@ -458,9 +471,11 @@ class Window(QMainWindow):
 
     def set_percent(self, row: int, percent: int) -> None:
         self.items[row].percent = percent
-        bar = self.table.cellWidget(row, 4)
-        if isinstance(bar, QProgressBar):
-            bar.setValue(percent)
+        cell = self.table.cellWidget(row, 4)
+        if cell is not None:
+            bar = cell.findChild(QProgressBar)
+            if bar is not None:
+                bar.setValue(percent)
 
     def set_progress(self, row: int, event: Progress) -> None:
         percent, detail = describe_progress(event)

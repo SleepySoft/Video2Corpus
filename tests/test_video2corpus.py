@@ -125,6 +125,33 @@ class PreviewSelectionTests(unittest.TestCase):
             self.assertEqual((options.queue_number, options.display_title), (2, "second"))
             window.close()
 
+    def test_desktop_row_progress_bar_stays_centered(self):
+        from PySide6.QtWidgets import QProgressBar
+
+        from video2corpus.desktop_window import Window
+
+        with tempfile.TemporaryDirectory() as temp:
+            window = Window(Path(temp))
+            self.addCleanup(window.close)
+            window.append_entries([Entry("lesson.mp4", "lesson.mp4")])
+            window.show()
+            table = window.table
+            cell = table.cellWidget(0, 4)
+            assert cell is not None
+            bar = cell.findChild(QProgressBar)
+            assert bar is not None
+            for height, width in ((35, 115), (52, 150)):
+                table.setRowHeight(0, height)
+                table.setColumnWidth(4, width)
+                self.app.processEvents()
+                center = bar.mapTo(table.viewport(), bar.rect().center())
+                expected = table.visualRect(table.model().index(0, 4)).center()
+                self.assertLessEqual(abs(center.x() - expected.x()), 1)
+                self.assertLessEqual(abs(center.y() - expected.y()), 1)
+            window.set_percent(0, 47)
+            self.assertEqual(bar.value(), 47)
+            window.close()
+
 
 class SubtitleTests(unittest.TestCase):
     def test_source_can_still_merge_when_one_translation_spans_two_cues(self):
