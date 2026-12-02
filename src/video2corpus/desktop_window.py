@@ -586,8 +586,19 @@ class Window(QMainWindow):
             super().closeEvent(event)
 
 
-def launch() -> int:
+def launch(*, smoke_test: bool = False) -> int:
     application = QApplication(sys.argv)
+    if smoke_test:
+        from importlib.resources import files
+        from tempfile import TemporaryDirectory
+
+        files("video2corpus").joinpath("study.html").read_bytes()
+        with TemporaryDirectory(prefix="videostudy-smoke-") as temp:
+            window = Window(Path(temp))
+            window.show()
+            application.processEvents()
+            window.close()
+        return 0
     window = Window()
     window.show()
     return application.exec()

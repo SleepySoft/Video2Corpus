@@ -1,6 +1,6 @@
 param(
     [string]$FFmpegBin,
-    [string]$Python = "python",
+    [string]$Python = ".\.venv\Scripts\python.exe",
     [string]$DistPath = "dist",
     [string]$ModelCache = "build\release-models",
     [switch]$PortableZip
@@ -13,6 +13,17 @@ if ($FFmpegBin) {
 }
 Push-Location -LiteralPath $root
 try {
+    if (-not (Get-Command $Python -ErrorAction SilentlyContinue)) {
+        throw "Build Python not found: $Python. Create the Python 3.11 x64 .venv as described in README.md, or pass -Python."
+    }
+    $buildPython = & $Python -c "import platform, struct, sys; print(sys.platform, sys.version_info[:2], platform.machine(), struct.calcsize('P'))"
+    if ($LASTEXITCODE -ne 0 -or $buildPython -ne 'win32 (3, 11) AMD64 8') {
+        throw "The Windows x64 release requires Python 3.11 x64. Found: $buildPython. Set -Python to the correct environment."
+    }
+    & $Python -c "import PyInstaller, av, ctranslate2, faster_whisper, sentencepiece, yt_dlp; from PySide6 import QtWidgets"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Build dependencies missing or broken. Install packaging\requirements-windows.txt with the selected Python."
+    }
     if (-not $FFmpegBin) {
         . (Join-Path $PSScriptRoot 'fetch-asset.ps1')
         $ffmpegCache = 'build\release-ffmpeg'
@@ -31,7 +42,8 @@ try {
     $buildArgs = @(
         '--clean', '--noconfirm', '--onedir', '--hide-console', 'hide-early',
         '--name', 'VideoStudy', '--distpath', $DistPath,
-        '--collect-data', 'video2corpus', '--collect-data', 'faster_whisper',
+        '--paths', '.\src', '--add-data', 'src\video2corpus\study.html:video2corpus',
+        '--collect-data', 'faster_whisper',
         '--collect-submodules', 'yt_dlp.extractor', '--copy-metadata', 'yt-dlp',
         '--copy-metadata', 'faster-whisper', '--copy-metadata', 'ctranslate2',
         '--copy-metadata', 'av', '.\packaging\videostudy.py'
@@ -51,6 +63,15 @@ try {
     New-Item -ItemType Directory -Force -Path $models | Out-Null
     foreach ($name in @('whisper-tiny', 'm2m100-int8')) {
         Copy-Item -LiteralPath (Join-Path $ModelCache $name) -Destination $models -Recurse
+    }
+    $exe = (Resolve-Path -LiteralPath (Join-Path $DistPath 'VideoStudy\VideoStudy.exe')).Path
+    $smoke = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -PassThru
+    if (-not $smoke.WaitForExit(30000)) {
+        Stop-Process -Id $smoke.Id -ErrorAction SilentlyContinue
+        throw "VideoStudy startup check timed out; the package was not published."
+    }
+    if ($smoke.ExitCode -ne 0) {
+        throw "VideoStudy startup check failed (exit $($smoke.ExitCode)); the package was not published."
     }
     if ($PortableZip) {
         $zip = Join-Path (Resolve-Path -LiteralPath $DistPath).Path 'VideoStudy-Windows-x64.zip'

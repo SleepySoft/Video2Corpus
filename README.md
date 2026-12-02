@@ -38,9 +38,10 @@ WebVTT 样式标签不会进入学习正文；已有可靠的一对一译文对�
 ```powershell
 py -3.11-64 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r .\packaging\requirements-windows.txt
-.\.venv\Scripts\python.exe -m pip install --no-build-isolation --no-deps -e .
-.\packaging\build-windows.ps1 -Python .\.venv\Scripts\python.exe -PortableZip
+.\packaging\build-windows.ps1 -PortableZip
 ```
+
+打包默认使用仓库的 `.venv`，不使用系统的 `python`，也不要求先安装本项目。使用其他虚拟环境时可传 `-Python`。脚本会检查解释器和依赖，并在生成 ZIP 前用打包后的 EXE 启动一次测试窗口，不读取或改动日常设置。
 
 正式打包固定生成 `dist\VideoStudy\` 和 `dist\VideoStudy-Windows-x64.zip`；省略 `-PortableZip` 则只构建程序目录。重新打包前请关闭正在从目标目录运行的旧版。`-DistPath .\dist\workbench` 只用于需要与正式产物并存的临时测试包。
 
