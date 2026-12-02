@@ -13,6 +13,10 @@ if ($FFmpegBin) {
 }
 Push-Location -LiteralPath $root
 try {
+    $existingOutput = Join-Path $DistPath 'VideoStudy\output'
+    if (Test-Path -LiteralPath $existingOutput) {
+        throw "Move your existing results out of '$existingOutput' before rebuilding, or choose another -DistPath. PyInstaller replaces the application directory."
+    }
     if (-not (Get-Command $Python -ErrorAction SilentlyContinue)) {
         throw "Build Python not found: $Python. Create the Python 3.11 x64 .venv as described in README.md, or pass -Python."
     }

@@ -35,6 +35,7 @@ class Options:
     ffmpeg_bin: Path | None = None
     ollama_model: str | None = None
     display_title: str | None = None
+    queue_number: int | None = None
 
     def absolute(self) -> "Options":
         return replace(self, **{name: value.resolve() for name, value in asdict(self).items()
@@ -102,9 +103,15 @@ def read_track(workspace: Workspace, path: Path, role: str, media: dict) -> tupl
 
 
 def publish(workspace: Workspace, output: Path, corpus: dict, audio: Path,
-            audio_signature: str, progress: Measure | None = None) -> Path:
+            audio_signature: str, progress: Measure | None = None, *, queue_number: int | None = None) -> Path:
     plan = key("export-v1", corpus, audio_signature,
                files("video2corpus").joinpath("study.html").read_text(encoding="utf-8"))
+    label = None
+    if queue_number is not None:
+        title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", corpus["title"]).strip()
+        title = title[:80].rstrip(" .") or "Untitled"
+        label = f"{queue_number:03d} - {title}"
+        plan = key(plan, label)
     project = corpus["project_id"]
     output.mkdir(parents=True, exist_ok=True)
     for path, hashes in workspace.database.execute(
@@ -135,8 +142,21 @@ def publish(workspace: Workspace, output: Path, corpus: dict, audio: Path,
         }))
         hashes["manifest.json"] = digest(staging / "manifest.json", workspace.cancel)
         check_cancel(workspace.cancel)
-        directory = output / f"{project[:12]}-{uuid4().hex[:12]}"
-        staging.rename(directory)
+        if label is None:
+            directory = output / f"{project[:12]}-{uuid4().hex[:12]}"
+            staging.rename(directory)
+        else:
+            revision = 1
+            while True:
+                directory = output / (label if revision == 1 else f"{label} ({revision})")
+                if not directory.exists() and not directory.is_symlink():
+                    try:
+                        staging.rename(directory)
+                    except FileExistsError:
+                        pass
+                    else:
+                        break
+                revision += 1
         with workspace.database:
             workspace.database.execute("INSERT INTO releases VALUES (?,?,?,?)",
                                        (str(directory), project, plan, json_bytes(hashes)))
@@ -146,12 +166,16 @@ def publish(workspace: Workspace, output: Path, corpus: dict, audio: Path,
 
 
 def run(options: Options | None, root: Path, cancel: Event, progress: Callable[[str], None],
-        *, previous: str | None = None, ollama_override: str | None = None, report: Report | None = None) -> Result:
+        *, previous: str | None = None, ollama_override: str | None = None,
+        queue_output: tuple[Path, int] | None = None, report: Report | None = None) -> Result:
     with Workspace.open(root.resolve(), cancel) as workspace:
         if options is None:
             _, options = load_run(workspace, previous)
             if ollama_override is not None:
                 options = replace(options, ollama_model=ollama_override or None)
+            if queue_output is not None:
+                output, number = queue_output
+                options = replace(options, output=output.resolve(), queue_number=number)
         else:
             options = options.absolute()
         valid_options(options)
@@ -259,7 +283,8 @@ def execute(options: Options, workspace: Workspace, run_id: str, progress: Calla
         "status": status, "warnings": warnings, "segments": units,
     }
     progress("Publishing offline learning package")
-    directory = publish(workspace, options.output, corpus, audio, hashes[AUDIO_NAME], measure(report, "publish"))
+    directory = publish(workspace, options.output, corpus, audio, hashes[AUDIO_NAME], measure(report, "publish"),
+                        queue_number=options.queue_number)
     return Result(run_id, directory, status, available, len(units), tuple(warnings))
 
 

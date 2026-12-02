@@ -81,7 +81,7 @@ class PreviewSelectionTests(unittest.TestCase):
         window = SimpleNamespace(
             table=SimpleNamespace(currentRow=lambda: 0),
             items=[SimpleNamespace(result=SimpleNamespace(run_id="previous-run"))],
-            defaults=lambda: SimpleNamespace(ollama_model=None),
+            defaults=lambda: SimpleNamespace(ollama_model=None, output=Path("output")),
             root=Path("."),
         )
         worker = SimpleNamespace(cancel=Event(), notice=Mock(), completed=Mock())
@@ -89,6 +89,41 @@ class PreviewSelectionTests(unittest.TestCase):
         with patch("video2corpus.desktop_window.run") as retry:
             Window.retry_translation(window)
         self.assertEqual(retry.call_args.kwargs["ollama_override"], "")
+        self.assertEqual(retry.call_args.kwargs["queue_output"], (Path("output"), 1))
+
+    def test_desktop_uses_project_or_portable_output_instead_of_legacy_default(self):
+        import sys
+
+        from video2corpus.desktop_window import Window
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            window = Window(root)
+            window.settings.setValue("output", str(Path.home() / "VideoStudy Library"))
+            self.assertEqual(window.output_folder(), Path(__file__).resolve().parents[1] / "output")
+            with patch.object(sys, "frozen", True, create=True), patch.object(sys, "executable", str(root / "VideoStudy.exe")):
+                self.assertEqual(window.output_folder(), root / "output")
+                window.settings.setValue("output", str(root / "custom"))
+                self.assertEqual(window.output_folder(), root / "custom")
+            window.close()
+
+    def test_desktop_uses_list_row_number_when_earlier_row_is_unchecked(self):
+        from types import SimpleNamespace
+
+        from PySide6.QtCore import Qt
+        from video2corpus.desktop_window import Window
+
+        with tempfile.TemporaryDirectory() as temp:
+            window = Window(Path(temp))
+            window.append_entries([Entry("first.mp4", "first.mp4"), Entry("second.mp4", "second.mp4")])
+            window.table.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
+            worker = SimpleNamespace(cancel=Event(), notice=Mock(), completed=Mock())
+            with patch.object(window, "begin", side_effect=lambda work, _rows: work(worker)):
+                with patch("video2corpus.desktop_window.run") as process:
+                    window.start_queue()
+            options = process.call_args.args[0]
+            self.assertEqual((options.queue_number, options.display_title), (2, "second"))
+            window.close()
 
 
 class SubtitleTests(unittest.TestCase):
@@ -230,7 +265,7 @@ class MediaTests(unittest.TestCase):
     def setUp(self):
         self.root_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.root_dir.cleanup)
-        self.root = Path(self.root_dir.name)
+        self.root = Path(self.root_dir.name).resolve()
         self.state = self.root / "state"
         self.output = self.root / "output"
         self.audio = self.root / "media.wav"
@@ -245,6 +280,23 @@ class MediaTests(unittest.TestCase):
 
     def process(self, options=None, **kwargs):
         return run(options, self.state, Event(), lambda _: None, **kwargs)
+
+    def test_numbered_publication_reuses_matching_result_and_preserves_old_versions(self):
+        options = Options(self.audio, self.output, self.source, self.target, ffmpeg_bin=BIN,
+                          display_title="Course: Hello/Again?", queue_number=3)
+        first = self.process(options)
+        self.assertEqual(first.directory, self.output / "003 - Course_ Hello_Again_")
+        self.assertEqual(self.process(previous=first.run_id).directory, first.directory)
+
+        self.target.write_text("WEBVTT\n\n00:00.250 --> 00:01.000\nUpdated\n", encoding="utf-8")
+        revised = self.process(previous=first.run_id)
+        self.assertEqual(revised.directory, self.output / "003 - Course_ Hello_Again_ (2)")
+        translation = "translation.zh-Hans.srt"
+        self.assertIn("Hello translated", (first.directory / translation).read_text(encoding="utf-8"))
+        self.assertIn("Updated", (revised.directory / translation).read_text(encoding="utf-8"))
+
+        imported = self.process(previous=first.run_id, queue_output=(self.root / "other", 1))
+        self.assertEqual(imported.directory, self.root / "other" / "001 - Course_ Hello_Again_")
 
     def test_source_merge_preserves_distinct_aligned_translations(self):
         self.source.write_text("1\n00:00:00,250 --> 00:00:01,000\nHello\n\n"

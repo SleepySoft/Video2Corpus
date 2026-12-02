@@ -167,7 +167,6 @@ class Window(QMainWindow):
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setShowGrid(False)
-        self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(35)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
@@ -226,6 +225,21 @@ class Window(QMainWindow):
         row.addWidget(button)
         return button
 
+    def output_override(self) -> Path | None:
+        saved = self.settings.value("output", "")
+        if saved and Path(saved) != Path.home() / "VideoStudy Library":
+            return Path(saved)
+        return None
+
+    def output_folder(self) -> Path:
+        override = self.output_override()
+        if override is not None:
+            return override
+        if getattr(sys, "frozen", False):
+            return Path(sys.executable).resolve().parent / "output"
+        project = Path(__file__).resolve().parents[2]
+        return (project if (project / "pyproject.toml").is_file() else Path.cwd()) / "output"
+
     def edit_settings(self) -> None:
         dialog = QDialog(self)
         dialog.setWindowTitle("输出与模型设置")
@@ -233,7 +247,7 @@ class Window(QMainWindow):
         form = QFormLayout(dialog)
         values = {}
         for key, title, default, folder in (
-            ("output", "学习包目录", str(Path.home() / "VideoStudy Library"), True),
+            ("output", "学习包目录", "", True),
             ("asr", "本地语音识别模型", "", True),
             ("ollama", "本地 Ollama 模型名", "", False),
             ("target", "目标语言标签", "zh-Hans", False),
@@ -241,7 +255,10 @@ class Window(QMainWindow):
         ):
             if key == "ffmpeg" and getattr(sys, "frozen", False):
                 continue
-            field = QLineEdit(str(self.settings.value(key, default)))
+            field = QLineEdit(str(self.output_override() or "") if key == "output"
+                              else str(self.settings.value(key, default)))
+            if key == "output":
+                field.setPlaceholderText(str(self.output_folder()))
             if key == "asr":
                 field.setPlaceholderText("留空使用发布包内置模型")
             if key == "ollama":
@@ -253,8 +270,9 @@ class Window(QMainWindow):
                 row.setContentsMargins(0, 0, 0, 0)
                 row.addWidget(field)
 
-                def browse(f=field, caption=title):
-                    path = QFileDialog.getExistingDirectory(dialog, caption, f.text())
+                def browse(f=field, caption=title, is_output=key == "output"):
+                    start = f.text() or (str(self.output_folder().parent) if is_output else "")
+                    path = QFileDialog.getExistingDirectory(dialog, caption, start)
                     if path:
                         f.setText(path)
 
@@ -276,7 +294,7 @@ class Window(QMainWindow):
         def folder(name: str) -> Path | None:
             text = self.settings.value(name, "")
             return Path(text) if text else None
-        return Options(Path(), folder("output") or Path.home() / "VideoStudy Library",
+        return Options(Path(), self.output_folder(),
                        source_language=self.language.currentData(),
                        target_language=str(self.settings.value("target", "zh-Hans")),
                        asr_model=folder("asr"), ffmpeg_bin=folder("ffmpeg"),
@@ -386,6 +404,8 @@ class Window(QMainWindow):
                 try:
                     options = materialize(entry, replace(defaults, subtitle=source, target_subtitle=target),
                                           self.root, worker.cancel, report)
+                    title = entry.title if web_url(entry.locator) else options.input.stem
+                    options = replace(options, queue_number=i + 1, display_title=title)
                     result = run(options, self.root, worker.cancel, lambda _step: None, report=report)
                 except Cancelled:
                     worker.notice.emit(i, "已停止", "可再次开始，已保存的检查点会被复用。")
@@ -498,13 +518,15 @@ class Window(QMainWindow):
         if result is None:
             return
         # A blank desktop setting clears the saved model; None would retain it.
-        model = self.defaults().ollama_model or ""
+        defaults = self.defaults()
+        model = defaults.ollama_model or ""
 
         def work(worker: Worker) -> None:
             worker.notice.emit(row, "进行中", "准备补译")
             try:
                 updated = run(None, self.root, worker.cancel, lambda _step: None, previous=result.run_id,
-                              ollama_override=model, report=lambda event: worker.progress.emit(row, event))
+                              ollama_override=model, queue_output=(defaults.output, row + 1),
+                              report=lambda event: worker.progress.emit(row, event))
             except Cancelled:
                 worker.notice.emit(row, "已完成", "已取消补译，仍可打开上一次学习包。")
                 raise
