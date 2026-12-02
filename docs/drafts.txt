@@ -1,0 +1,1179 @@
+VideoStudy 多语言视频学习材料生成工具设计文档
+1. 项目目标
+
+开发一个本地桌面程序，将视频或音频自动加工为适合语言学习的双语材料。
+
+用户提供以下任一输入：
+
+单个视频 URL
+多行视频 URL
+Bilibili 合集、分P或播放列表 URL
+本地视频或音频文件
+本地媒体文件夹
+
+程序自动完成：
+
+分析输入内容
+获取视频元数据、字幕和音频
+优先使用已有原文字幕
+缺少字幕时执行语音识别
+清理字幕并按语义重新断句
+生成中文翻译
+按句切分学习音频
+生成双语学习页面、字幕和 Anki 数据
+
+最终交付形式：
+
+VideoStudy.exe
+运行依赖目录
+模型与配置目录
+
+
+用户双击 VideoStudy.exe 即可启动，不需要安装 Python、Node.js、FFmpeg 或其他开发工具。
+
+2. 产品原则
+2.1 降低操作阻力
+
+默认流程只要求用户：
+
+粘贴 URL 或选择文件
+选择原文语言和翻译语言
+点击“开始处理”
+打开生成结果
+
+技术参数集中放入高级设置。
+
+2.2 字幕优先
+
+原文获取优先级：
+
+人工原文字幕
+平台自动原文字幕
+本地语音识别
+烧录字幕 OCR
+
+第一版暂不实现 OCR。
+
+2.3 原文句子作为数据主轴
+
+每个学习单元包含：
+
+时间范围
+原文
+中文翻译
+逐句音频
+来源信息
+检查状态
+语言扩展信息
+
+
+翻译、词汇、语法和音频均挂接到原文句子。
+
+2.4 支持中断恢复
+
+下载、语音识别、翻译、切片和导出结果都需要缓存。
+
+程序关闭后再次启动，应从未完成阶段继续执行。
+
+2.5 失败时保留已有结果
+
+例如：
+
+中文字幕获取失败时继续生成原文材料。
+翻译失败时保留原文字幕和音频。
+单句音频生成失败时保留其他句子。
+Anki 导出失败时保留 HTML 和字幕。
+3. 技术方案
+3.1 技术栈
+语言：Python 3.12
+桌面界面：PySide6
+CLI：Typer
+数据库：SQLite
+数据库访问：SQLAlchemy
+视频与音频处理：FFmpeg、ffprobe
+URL 和字幕获取：yt-dlp
+语音识别：faster-whisper
+高级对齐：WhisperX，后续增加
+翻译：Ollama、OpenAI 兼容接口
+日语处理：SudachiPy，后续增加
+打包：PyInstaller
+安装包：Inno Setup
+
+
+第一阶段优先支持 Windows。代码结构保留 Linux 兼容性。
+
+3.2 总体结构
+┌──────────────────────────────┐
+│ PySide6 Desktop GUI          │
+├──────────────────────────────┤
+│ Application Services         │
+│ Project / Job / Settings     │
+├──────────────────────────────┤
+│ Pipeline Engine              │
+│ Acquire / ASR / Translate    │
+├──────────────────────────────┤
+│ Providers                    │
+│ yt-dlp / FFmpeg / Whisper    │
+├──────────────────────────────┤
+│ SQLite + Local Files         │
+└──────────────────────────────┘
+
+
+CLI 和 GUI 调用同一套 Application Services。
+
+程序内部不启动 HTTP 服务，不监听本地端口。
+
+4. 交付与运行方式
+4.1 程序目录
+
+推荐使用目录式打包：
+
+VideoStudy/
+├── VideoStudy.exe
+├── runtime/
+│   ├── ffmpeg.exe
+│   ├── ffprobe.exe
+│   └── yt-dlp.exe
+├── models/
+├── plugins/
+├── resources/
+├── licenses/
+└── config/
+
+
+用户只接触 VideoStudy.exe。
+
+目录式打包更适合本项目，原因包括：
+
+启动速度更快
+大型模型可以单独管理
+FFmpeg 和 yt-dlp 可以独立更新
+杀毒软件误报概率通常低于单文件自解压模式
+程序升级时无需重复分发全部模型
+
+安装完成后，桌面创建快捷方式。
+
+4.2 用户数据目录
+
+程序文件和用户数据分离。
+
+%LOCALAPPDATA%/VideoStudy/
+├── config/
+├── database/
+├── cache/
+├── logs/
+└── models/
+
+
+默认学习材料目录：
+
+用户选择目录/VideoStudy Library/
+
+
+卸载程序时不自动删除学习材料。
+
+4.3 首次启动
+
+首次启动执行：
+
+检查 FFmpeg 和 yt-dlp
+检查可用磁盘空间
+检测 NVIDIA CUDA
+创建 SQLite 数据库
+选择学习材料保存位置
+配置翻译方式
+按需下载 ASR 模型
+
+程序包无需强制携带数 GB 的 ASR 模型。模型可以在首次使用时下载，并显示大小、保存位置和进度。
+
+5. 用户界面
+5.1 主窗口
+┌──────────────────────────────────────────────────────┐
+│ VideoStudy                         项目  设置  日志  │
+├──────────────────────────────────────────────────────┤
+│ 输入                                                 │
+│ ┌──────────────────────────────────────────────────┐ │
+│ │ 每行一个 URL，可粘贴视频、合集或播放列表链接      │ │
+│ │                                                  │ │
+│ └──────────────────────────────────────────────────┘ │
+│ [添加文件] [添加文件夹] [分析输入]                  │
+│                                                      │
+│ 原文语言 [自动检测 ▼]  翻译语言 [简体中文 ▼]       │
+│ 处理预设 [标准学习 ▼]                               │
+│                                                      │
+│ [加入队列] [立即开始]                               │
+├──────────────────────────────────────────────────────┤
+│ 当前任务                                             │
+│ 03/20  正在翻译  183/420  ███████░░░                │
+└──────────────────────────────────────────────────────┘
+
+5.2 输入分析
+
+点击“分析输入”后：
+
+校验 URL
+删除重复项
+获取标题和时长
+展开合集及分P
+检查本地文件
+显示已有项目
+允许选择处理范围
+
+合集界面：
+
+合集：Japanese Listening Practice
+共 35 项
+
+选择  序号  标题                    时长    状态
+[x]   01    Introduction            12:31   未处理
+[x]   02    At the Restaurant       18:20   已有字幕
+[ ]   03    Asking for Directions   15:04   已完成
+
+
+支持：
+
+全选
+全不选
+反选
+输入范围，例如 1-10,15,20-25
+跳过已完成项目
+仅重新处理失败项目
+5.3 任务中心
+
+每个任务显示：
+
+标题
+来源
+时长
+当前阶段
+阶段进度
+总体进度
+字幕来源
+ASR 模型
+警告和错误
+
+操作：
+
+暂停
+恢复
+取消
+重试失败阶段
+重新运行
+打开输出目录
+打开学习材料
+查看日志
+删除任务
+清理缓存
+5.4 语料检查
+
+第一版可以只提供表格编辑，后续增加波形。
+
+┌──────────────┬──────────────────────────────────────┐
+│ 音频播放     │ 00:42.310 - 00:47.860               │
+│              │                                      │
+│ [播放当前句] │ 原文                                 │
+│              │ What matters is how the system       │
+│              │ behaves under load.                  │
+│              │                                      │
+│              │ 中文                                 │
+│              │ 重要的是系统在负载下的表现。         │
+│              │                                      │
+│              │ [拆分] [与下句合并] [重新翻译]       │
+└──────────────┴──────────────────────────────────────┘
+
+
+支持：
+
+修改原文
+修改翻译
+调整开始和结束时间
+拆分句子
+合并相邻句子
+忽略句子
+标记重点
+重译当前句
+只显示异常项
+播放当前句及前后句
+6. 核心数据模型
+6.1 核心对象
+Collection
+
+合集、播放列表或一次批量输入形成的逻辑分组。
+
+Project
+
+一个具体视频或音频对应一个 Project。
+
+Job
+
+对 Project 执行的一次流水线任务。
+
+Stage
+
+Job 中可以独立执行、恢复和重试的阶段。
+
+Artifact
+
+流水线生成的文件。
+
+Segment
+
+最小学习单元，通常对应一句原文。
+
+6.2 Segment
+
+时间统一使用整数毫秒。
+
+{
+  "schema_version": 1,
+  "id": "seg_000017",
+  "sequence": 17,
+  "start_ms": 42310,
+  "end_ms": 47860,
+  "source_language": "en",
+  "source_text": "What matters is how the system behaves under load.",
+  "translation_language": "zh-Hans",
+  "translation_text": "重要的是系统在负载下的表现。",
+  "speaker": null,
+  "source": {
+    "type": "human_subtitle",
+    "track_id": "en-US"
+  },
+  "review": {
+    "status": "unreviewed",
+    "warnings": [],
+    "favorite": false
+  },
+  "audio": {
+    "path": "clips/000017.m4a"
+  },
+  "enrichment": {
+    "tokens": [],
+    "vocabulary": [],
+    "grammar": []
+  }
+}
+
+6.3 内容来源
+
+原文来源：
+
+human_subtitle
+automatic_subtitle
+asr
+manually_edited
+
+
+翻译来源：
+
+platform_subtitle
+local_model
+cloud_model
+manually_edited
+
+
+人工修改后保留原始内容和修订记录。
+
+7. 处理流水线
+
+稳定阶段 ID：
+
+probe_source
+expand_collection
+acquire_metadata
+acquire_subtitles
+acquire_media
+extract_audio
+inspect_subtitles
+transcribe
+normalize_transcript
+segment_transcript
+align_translation_subtitles
+translate
+language_enrich
+generate_clips
+export_srt
+export_html
+export_markdown
+export_anki
+finalize
+
+
+执行流程：
+
+输入
+  ↓
+探测来源
+  ↓
+展开合集
+  ↓
+获取元数据、字幕和音频
+  ↓
+评估原文字幕
+  ├─ 字幕可用 → 规范化字幕
+  └─ 字幕不可用 → ASR
+  ↓
+重新断句
+  ↓
+匹配已有中文字幕或执行翻译
+  ↓
+语言增强
+  ↓
+切分逐句音频
+  ↓
+生成学习材料
+
+8. 字幕处理
+8.1 支持格式
+
+第一版支持：
+
+SRT
+VTT
+ASS
+Bilibili BCC/JSON
+视频内封字幕
+
+必须保存：
+
+原始字幕
+规范化字幕
+人工修改版本
+
+
+各版本禁止互相覆盖。
+
+8.2 字幕选择
+
+字幕评分因素：
+
+是否为人工字幕
+语言是否匹配
+时间轴是否完整
+字幕覆盖率
+是否大量重复
+是否乱码
+标点是否基本合理
+
+建议决策阈值：
+
+评分 >= 0.75：直接使用
+评分 0.50～0.75：使用并添加质量警告
+评分 < 0.50：运行 ASR
+
+
+评分用于内部选择，不代表真实准确率。
+
+8.3 重新断句
+
+默认约束：
+
+期望时长：2～12 秒
+最长时长：15 秒
+最短时长：1 秒
+允许合并的最大间隔：500 毫秒
+英文建议长度：4～30 个词
+
+
+以下情况停止合并：
+
+说话人变化
+时间间隔过大
+前一句已经完整结束
+合并后超过最长时长
+章节发生变化
+9. 语音识别
+9.1 Provider 接口
+class AsrProvider(Protocol):
+    def transcribe(
+        self,
+        audio_path: Path,
+        language: str | None,
+        options: AsrOptions,
+    ) -> Transcript:
+        ...
+
+
+第一版实现：
+
+FasterWhisperProvider
+
+
+后续增加：
+
+WhisperXProvider
+
+9.2 自动配置
+CUDA 可用且显存至少 8 GB：
+large-v3 + float16
+
+CUDA 可用且显存 4～8 GB：
+medium 或量化 large-v3
+
+无 CUDA：
+small/medium + int8
+
+
+高级设置允许用户手动覆盖。
+
+9.3 进程隔离
+
+ASR 使用独立子进程。
+
+目标：
+
+支持取消任务
+释放 GPU 显存
+隔离模型崩溃
+处理显存不足
+防止界面卡死
+
+GPU ASR 默认并发数为 1。
+
+10. 多语言设计
+10.1 语言代码
+
+内部使用 BCP 47 风格语言标签：
+
+en
+en-US
+ja
+ko
+zh-Hans
+zh-Hant
+fr
+de
+es
+
+
+平台代码需要映射：
+
+ai-en: en
+zh-CN: zh-Hans
+ai-zh: zh-Hans
+zh-TW: zh-Hant
+jp: ja
+jpn: ja
+
+
+同时保留平台原始代码。
+
+10.2 语言适配器
+class LanguageAdapter(Protocol):
+    def normalize_text(self, text: str) -> str: ...
+    def split_sentences(self, text: str) -> list: ...
+    def tokenize(self, text: str) -> list: ...
+    def enrich(self, segment: Segment) -> LanguageEnrichment: ...
+
+
+首批实现：
+
+GenericLanguageAdapter
+EnglishLanguageAdapter
+JapaneseLanguageAdapter
+
+10.3 日语支持
+
+第一版支持：
+
+日文原文
+中文翻译
+时间轴
+逐句音频
+
+后续增加：
+
+SudachiPy 分词
+词典形
+读音
+平假名
+Ruby 假名
+基础语法说明
+
+日语分词不能使用英文空格规则。
+
+Token 示例：
+
+{
+  "surface": "食べました",
+  "dictionary_form": "食べる",
+  "reading": "タベマシタ",
+  "reading_hiragana": "たべました",
+  "pos": ["動詞"]
+}
+
+11. 翻译
+11.1 Provider
+
+第一版支持：
+
+ExistingSubtitleProvider
+OllamaTranslationProvider
+OpenAICompatibleTranslationProvider
+
+
+统一接口：
+
+class TranslationProvider(Protocol):
+    def translate_batch(
+        self,
+        segments: list[TranslationInput],
+        source_language: str,
+        target_language: str,
+        context: TranslationContext,
+    ) -> list:
+        ...
+
+11.2 执行策略
+
+存在目标语言字幕时：
+
+按时间范围匹配
+计算覆盖率
+标记低匹配项
+对缺失项调用翻译模型
+
+没有目标语言字幕时：
+
+按批次翻译
+携带少量上下文
+校验返回 ID
+缩小失败批次后重试
+
+建议每批：
+
+20～50 句
+约 1,000～2,500 个原文 token
+前文上下文 2～3 句
+后文上下文 1～2 句
+
+11.3 返回校验
+
+必须检查：
+
+ID 是否完整
+ID 是否重复
+是否出现额外 ID
+译文是否为空
+输入输出数量是否一致
+上下文句是否被错误返回
+
+禁止将空译文记录为成功。
+
+12. 音频切分
+
+默认参数：
+
+前置 padding：150 毫秒
+后置 padding：200 毫秒
+输出：M4A/AAC
+码率：96～128 kbps
+
+
+计算方式：
+
+clip_start = max(0, segment_start - 150)
+clip_end = min(audio_duration, segment_end + 200)
+
+
+相邻片段允许重叠。
+
+第一版只生成原速音频。后续可以增加：
+
+0.85 倍速
+重复两次
+重复三次
+句后停顿
+听写模式
+13. 输出
+13.1 项目目录
+VideoStudy Library/
+└── bilibili/
+    └── BVxxxx/
+        ├── project.json
+        ├── metadata/
+        ├── media/
+        │   ├── original_audio.m4a
+        │   └── asr.wav
+        ├── subtitles/
+        │   ├── raw/
+        │   ├── source.srt
+        │   └── translation.srt
+        ├── transcript/
+        │   ├── transcript.raw.json
+        │   └── segments.json
+        ├── clips/
+        │   ├── 000001.m4a
+        │   └── 000002.m4a
+        ├── exports/
+        │   ├── study.html
+        │   ├── bilingual.md
+        │   └── anki.tsv
+        └── logs/
+
+
+项目路径使用平台 ID 或内容哈希。标题仅用于显示。
+
+13.2 学习页面
+
+study.html 是导出结果，可以离线打开。
+
+功能：
+
+原文和译文对照
+点击句子播放
+单句循环
+自动播放下一句
+显示或隐藏翻译
+播放速度控制
+文本搜索
+日语 Ruby 假名
+跳转原视频时间点
+
+学习页面不承担任务管理功能。
+
+13.3 Anki
+
+输出 UTF-8 TSV：
+
+ID
+Source
+Translation
+Reading
+Audio
+PreviousSentence
+NextSentence
+VideoTitle
+Timestamp
+SourceURL
+Tags
+
+
+音频字段：
+
+[sound:000017.m4a]
+
+
+第一版生成 TSV 和媒体文件。后续增加 APKG。
+
+14. 任务调度
+14.1 资源类型
+NETWORK
+DISK_IO
+CPU_LIGHT
+CPU_HEAVY
+GPU
+TRANSLATION_API
+
+
+默认并发：
+
+metadata_jobs: 4
+download_jobs: 2
+ffmpeg_jobs: 1
+gpu_jobs: 1
+translation_jobs: 2
+export_jobs: 2
+
+14.2 任务状态
+NEW
+READY
+QUEUED
+RUNNING
+PAUSED
+NEEDS_REVIEW
+COMPLETED
+PARTIALLY_COMPLETED
+FAILED
+CANCELED
+
+
+阶段状态：
+
+PENDING
+WAITING_FOR_RESOURCE
+RUNNING
+SUCCEEDED
+SUCCEEDED_WITH_WARNING
+FAILED_RETRYABLE
+FAILED_FINAL
+SKIPPED
+CANCELED
+INVALIDATED
+
+14.3 恢复记录
+
+每个阶段完成后保存：
+
+{
+  "stage": "transcribe",
+  "status": "succeeded",
+  "input_hash": "...",
+  "config_hash": "...",
+  "artifacts": [
+    "transcript/transcript.raw.json"
+  ],
+  "completed_at": "..."
+}
+
+
+启动程序时：
+
+读取未完成任务
+检查已有 Artifact
+校验输入和配置哈希
+从第一个失效阶段继续
+15. 增量重建
+修改内容	需要重建翻译	导出文件
+原文	翻译、语言增强、导出文件
+时间轴	单句音频、导出文件
+拆分或合并	翻译、语言增强、单句音频、导出文件
+翻译模型	翻译、导出文件
+ASR 模型	ASR 后全部阶段
+HTML 主题	HTML
+音频格式	单句音频及相关导出文件
+
+禁止因修改一句翻译而重新执行 ASR。
+
+16. 数据库
+
+SQLite 保存：
+
+collections
+collection_entries
+projects
+sources
+jobs
+job_stages
+artifacts
+subtitle_tracks
+segments
+segment_revisions
+translation_cache
+settings
+presets
+event_log
+
+
+大型 JSON、字幕和媒体文件保存到文件系统。数据库保存路径、状态、索引和哈希。
+
+关键唯一约束：
+
+projects:
+UNIQUE(source_provider, canonical_source_id)
+
+collection_entries:
+UNIQUE(collection_id, source_provider, canonical_source_id)
+
+segments:
+UNIQUE(project_id, sequence)
+
+17. 错误处理
+
+错误结构：
+
+{
+  "code": "SUBTITLE_DOWNLOAD_FAILED",
+  "stage": "acquire_subtitles",
+  "message": "字幕下载失败，任务将使用语音识别继续处理。",
+  "technical_message": "HTTP 412",
+  "retryable": true,
+  "suggestions": [
+    "更新 yt-dlp",
+    "配置浏览器 Cookie",
+    "稍后重试"
+  ]
+}
+
+
+核心错误代码：
+
+SOURCE_UNSUPPORTED
+SOURCE_NOT_FOUND
+AUTH_REQUIRED
+METADATA_FETCH_FAILED
+COLLECTION_EXPAND_FAILED
+MEDIA_DOWNLOAD_FAILED
+SUBTITLE_DOWNLOAD_FAILED
+SUBTITLE_PARSE_FAILED
+AUDIO_EXTRACT_FAILED
+FFMPEG_NOT_FOUND
+ASR_MODEL_NOT_FOUND
+ASR_OUT_OF_MEMORY
+ASR_FAILED
+LANGUAGE_DETECTION_CONFLICT
+TRANSLATION_FAILED
+TRANSLATION_RESPONSE_INVALID
+ALIGNMENT_FAILED
+CLIP_GENERATION_FAILED
+EXPORT_FAILED
+DISK_SPACE_LOW
+TASK_CANCELED
+
+
+字幕获取失败时允许 ASR 接管，任务记录警告。
+
+18. 日志与安全
+日志要求
+
+记录：
+
+任务和阶段
+外部程序版本
+ASR 模型
+翻译模型
+FFmpeg 命令参数摘要
+错误堆栈
+处理耗时
+
+日志禁止记录：
+
+Cookie
+API Key
+Authorization Header
+完整隐私凭据
+外部程序调用
+
+必须使用参数数组：
+
+subprocess.run(
+    ["ffmpeg", "-i", input_path, output_path],
+    shell=False,
+)
+
+
+禁止：
+
+shell=True
+拼接用户输入形成命令
+直接透传用户提供的 FFmpeg 参数
+让文件标题参与路径跳转
+19. 工程结构
+videostudy/
+├── pyproject.toml
+├── src/videostudy/
+│   ├── gui/
+│   │   ├── app.py
+│   │   ├── main_window.py
+│   │   ├── pages/
+│   │   ├── dialogs/
+│   │   ├── models/
+│   │   └── workers/
+│   ├── cli/
+│   ├── application/
+│   │   ├── project_service.py
+│   │   ├── job_service.py
+│   │   └── export_service.py
+│   ├── domain/
+│   │   ├── models.py
+│   │   ├── enums.py
+│   │   ├── errors.py
+│   │   └── schemas.py
+│   ├── pipeline/
+│   │   ├── engine.py
+│   │   ├── stage.py
+│   │   └── stages/
+│   ├── providers/
+│   │   ├── source/
+│   │   ├── media/
+│   │   ├── asr/
+│   │   └── translation/
+│   ├── subtitles/
+│   ├── languages/
+│   ├── segmentation/
+│   ├── scheduler/
+│   ├── exporters/
+│   ├── persistence/
+│   └── infrastructure/
+├── tests/
+│   ├── unit/
+│   ├── integration/
+│   └── fixtures/
+├── packaging/
+│   ├── pyinstaller/
+│   └── windows/
+└── resources/
+
+20. 实施顺序
+Phase 1：核心链路
+
+实现：
+
+单个 URL 或本地文件
+→ 音频和字幕
+→ ASR 兜底
+→ 原文断句
+→ 中文翻译
+→ 单句音频
+→ HTML、SRT、JSON
+
+
+验收输入：
+
+带英文字幕的 Bilibili 视频
+无字幕英文视频
+带日文字幕的本地视频
+无字幕日语音频
+Phase 2：持久化任务
+
+实现：
+
+SQLite
+Job 和 Stage
+缓存
+中断恢复
+增量执行
+资源控制
+Phase 3：桌面界面
+
+实现：
+
+URL 输入
+文件拖放
+输入分析
+任务列表
+进度显示
+错误显示
+设置页面
+输出入口
+Phase 4：批量与合集
+
+实现：
+
+多行 URL
+合集展开
+分P选择
+范围选择
+去重
+批量队列
+跳过已完成项目
+Phase 5：语料编辑
+
+实现：
+
+原文和译文编辑
+时间轴编辑
+拆分与合并
+异常筛选
+增量重建
+Phase 6：语言增强
+
+实现：
+
+日语分词
+词典形
+假名
+Ruby
+词汇和语法
+Anki 导出
+Phase 7：安装包
+
+实现：
+
+PyInstaller 目录式打包
+Inno Setup 安装包
+桌面快捷方式
+首次启动检查
+模型下载管理
+程序与 yt-dlp 更新
+21. MVP 范围
+
+MVP 必须支持：
+
+输入：
+- 单个 Bilibili URL
+- 单个本地视频或音频文件
+
+语言：
+- 英语
+- 日语
+- 简体中文翻译
+
+字幕：
+- SRT
+- VTT
+- ASS
+- Bilibili BCC/JSON
+- 内封字幕
+- faster-whisper 兜底
+
+输出：
+- project.json
+- segments.json
+- 原文 SRT
+- 中文 SRT
+- 完整音频
+- 逐句音频
+- 双语 HTML
+
+
+MVP 暂缓：
+
+OCR
+WhisperX
+说话人分离
+日语语法分析
+APKG
+在线同步
+手机端
+插件市场
+22. Agent 实现约束
+GUI 和 CLI 必须共享同一业务层。
+业务层不得依赖 PySide6。
+所有时间使用整数毫秒。
+每个 Stage 必须幂等。
+每个 Stage 必须声明输入、输出和配置哈希。
+GPU Stage 默认只运行一个实例。
+ASR 和 FFmpeg 重任务使用独立子进程。
+外部程序调用必须使用参数数组。
+大型 Artifact 保存到文件系统。
+SQLite 保存状态、路径、索引和哈希。
+项目唯一性使用平台和内容 ID。
+标题只用于显示。
+原始字幕、规范化字幕和人工修订字幕分别保存。
+人工修改必须写入修订记录。
+日语处理使用独立语言适配器。
+翻译目标语言必须可配置。
+字幕条目必须经过重新断句。
+翻译响应必须验证 ID 和数量。
+失败阶段可以单独重试。
+程序关闭后必须可以恢复任务。
+单项失败不能删除已有结果。
+Cookie、密钥和授权头不得写入日志。
+程序内部不得启动 Web 服务。
+用户运行程序时不得依赖 Python、Node.js 或系统 FFmpeg。
+安装包必须包含运行所需的程序组件，ASR 模型允许按需下载。
+23. 第一项开发任务
+
+先完成以下命令对应的核心业务能力：
+
+videostudy run INPUT \
+  --source-language auto \
+  --target-language zh-Hans \
+  --output OUTPUT_DIR
+
+
+每个验收输入必须生成：
+
+project.json
+segments.json
+source.srt
+translation.zh-Hans.srt
+full_audio.m4a
+clips/*.m4a
+study.html
+
+
+核心链路通过自动测试后，再连接 PySide6 界面。
+
+桌面端首个验证窗口只需要：
+
+输入框
+文件选择按钮
+原文语言选择
+开始按钮
+进度条
+日志区域
+打开结果按钮
+
+批量队列和合集选择在持久化任务系统完成后接入。

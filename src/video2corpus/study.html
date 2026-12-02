@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@@TITLE@@ — Video2Corpus</title>
+<style>
+  :root { color-scheme: light dark; font: 1.05rem/1.5 system-ui, sans-serif; }
+  body { max-width: 56rem; margin: auto; padding: 1rem; }
+  header { overflow-wrap: anywhere; }
+  .player { position: sticky; top: 0; padding: .8rem 0; background: Canvas; z-index: 1; }
+  audio { width: 100%; }
+  ol { padding: 0; list-style: none; }
+  ol li { display: grid; grid-template-columns: auto 1fr; gap: .8rem; align-items: start;
+          padding: .8rem 0; border-top: 1px solid GrayText; scroll-margin-top: 8rem; }
+  ol p { margin: 0 0 .35rem; overflow-wrap: anywhere; }
+  button { cursor: pointer; padding: .35rem .55rem; }
+  .translation { color: GrayText; }
+  .hide-translations .translation { display: none; }
+</style>
+<header><h1>@@TITLE@@</h1><p>@@SUMMARY@@</p></header>
+<section class="player" aria-label="Study playback">
+  <audio controls preload="metadata" src="@@AUDIO@@"></audio><br>
+  <label><input id="translations" type="checkbox" checked> Show translations</label>
+  <span id="status" role="status"></span>
+</section>
+<ul>@@WARNINGS@@</ul>
+<ol>@@CARDS@@</ol>
+<script>
+  const audio = document.querySelector("audio");
+  const status = document.querySelector("#status");
+  let end = null, serial = 0;
+  document.querySelector("#translations").addEventListener("change", (event) => {
+    document.body.classList.toggle("hide-translations", !event.target.checked);
+  });
+  document.querySelector("ol").addEventListener("click", async (event) => {
+    const button = event.target.closest("button.listen");
+    if (!button) return;
+    const request = ++serial;
+    end = null;
+    audio.pause();
+    status.textContent = "";
+    try {
+      audio.currentTime = Number(button.dataset.start) / 1000;
+      end = Number(button.dataset.end) / 1000;
+      await audio.play();
+    } catch (error) {
+      if (request === serial) status.textContent = "Could not play the audio file.";
+    }
+  });
+  function stopAtEnd() {
+    if (end !== null && audio.currentTime >= end) {
+      const position = end;
+      end = null;
+      audio.pause();
+      audio.currentTime = position;
+    }
+    requestAnimationFrame(stopAtEnd);
+  }
+  requestAnimationFrame(stopAtEnd);
+  audio.addEventListener("error", () => { status.textContent = "Could not load the audio file."; });
+</script>
+</html>

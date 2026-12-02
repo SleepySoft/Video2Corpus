@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "video2corpus"
+version = "0.1.0"
+description = "Turn local audio and video into portable language-learning materials"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+asr = ["faster-whisper>=1.1,<2"]
+desktop = ["PySide6-Essentials>=6.8,<7"]
+online = ["yt-dlp>=2026.1.1,<2027"]
+package = ["pyinstaller>=6.12,<7", "yt-dlp>=2026.1.1,<2027", "sentencepiece>=0.2,<1"]
+
+[project.scripts]
+video2corpus = "video2corpus.cli:main"
+videostudy = "video2corpus.desktop:main"
+
+[tool.setuptools.package-data]
+video2corpus = ["study.html"]
